@@ -40,21 +40,39 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                 );
 
                 if (formattedLines.length > 1) {
-                    // Replace the original line(s) with formatted lines
-                    const startLine = i;
-                    const endLine = i + eeTagMatch.lineSpan - 1;
+                    // Check if this is a paired tag that spans multiple lines
+                    const closingTagInfo = this.findClosingTag(eeTagMatch.content, lines, i);
 
-                    edits.push(
-                        vscode.TextEdit.replace(
-                            new vscode.Range(
-                                document.positionAt(document.offsetAt(new vscode.Position(startLine, 0))),
-                                document.positionAt(document.offsetAt(new vscode.Position(endLine + 1, 0)))
-                            ),
-                            formattedLines.join('\n') + '\n'
-                        )
-                    );
+                    if (closingTagInfo) {
+                        // Replace the entire paired tag section
+                        const startLine = i;
+                        const endLine = closingTagInfo.lineIndex;
 
-                    i = endLine + 1;
+                        edits.push(
+                            vscode.TextEdit.replace(
+                                new vscode.Range(
+                                    document.positionAt(document.offsetAt(new vscode.Position(startLine, 0))),
+                                    document.positionAt(document.offsetAt(new vscode.Position(endLine + 1, 0)))
+                                ),
+                                formattedLines.join('\n') + '\n'
+                            )
+                        );
+
+                        i = endLine + 1;
+                    } else {
+                        // Single-line tag formatting
+                        edits.push(
+                            vscode.TextEdit.replace(
+                                new vscode.Range(
+                                    document.positionAt(document.offsetAt(new vscode.Position(i, 0))),
+                                    document.positionAt(document.offsetAt(new vscode.Position(i + 1, 0)))
+                                ),
+                                formattedLines.join('\n') + '\n'
+                            )
+                        );
+
+                        i++;
+                    }
                 } else {
                     i++;
                 }
@@ -136,7 +154,41 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
             return [line];
         }
 
-        // Format with wrapped attributes
+        // Check if this is a paired tag that spans multiple lines
+        const closingTagInfo = this.findClosingTag(tagContent, lines, startLineIndex);
+
+        if (closingTagInfo) {
+            // Format paired tag with content indentation
+            return this.formatPairedEETag(
+                tagMatch,
+                lines,
+                startLineIndex,
+                closingTagInfo,
+                indentChar,
+                attributes,
+                beforeTag,
+                afterTag
+            );
+        } else {
+            // Format single-line tag
+            return this.formatSingleLineEETag(
+                attributes,
+                beforeTag,
+                afterTag,
+                indentChar
+            );
+        }
+    }
+
+    /**
+     * Format a single-line EE tag
+     */
+    private formatSingleLineEETag(
+        attributes: string[],
+        beforeTag: string,
+        afterTag: string,
+        indentChar: string
+    ): string[] {
         const formattedLines: string[] = [];
 
         // Opening tag with first attribute
@@ -151,6 +203,81 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         formattedLines.push(`${beforeTag}}${afterTag}`);
 
         return formattedLines;
+    }
+
+    /**
+     * Format a paired EE tag with content indentation
+     */
+    private formatPairedEETag(
+        tagMatch: EETagMatch,
+        lines: string[],
+        startLineIndex: number,
+        closingTagInfo: ClosingTagInfo,
+        indentChar: string,
+        attributes: string[],
+        beforeTag: string,
+        afterTag: string
+    ): string[] {
+        const formattedLines: string[] = [];
+
+        // Opening tag with first attribute
+        formattedLines.push(`${beforeTag}{${attributes[0]}`);
+
+        // Additional attributes on separate lines
+        for (let i = 1; i < attributes.length; i++) {
+            formattedLines.push(`${beforeTag}${indentChar}${attributes[i]}`);
+        }
+
+        // Closing brace of opening tag
+        formattedLines.push(`${beforeTag}}${afterTag}`);
+
+        // Add indented content between tags
+        for (let i = startLineIndex + 1; i < closingTagInfo.lineIndex; i++) {
+            const contentLine = lines[i];
+            if (contentLine.trim()) {
+                formattedLines.push(`${beforeTag}${indentChar}${contentLine}`);
+            } else {
+                formattedLines.push(contentLine); // Preserve empty lines
+            }
+        }
+
+        // Add closing tag with proper indentation
+        const closingLine = lines[closingTagInfo.lineIndex];
+        const closingBeforeTag = closingLine.substring(0, closingTagInfo.startPos);
+        const closingAfterTag = closingLine.substring(closingTagInfo.endPos);
+        formattedLines.push(`${closingBeforeTag}{${closingTagInfo.content}}${closingAfterTag}`);
+
+        return formattedLines;
+    }
+
+    /**
+     * Find the closing tag for a paired EE tag
+     */
+    private findClosingTag(
+        openingContent: string,
+        lines: string[],
+        startLineIndex: number
+    ): ClosingTagInfo | null {
+        // Extract the tag name (e.g., "exp:channel:entries" from "exp:channel:entries channel=...")
+        const tagName = openingContent.split(' ')[0];
+        const closingTagPattern = `{/${tagName}}`;
+
+        // Search for closing tag in subsequent lines
+        for (let i = startLineIndex + 1; i < lines.length; i++) {
+            const line = lines[i];
+            const closingMatch = line.match(new RegExp(`(\\{[^}]*/${tagName}\\})`));
+
+            if (closingMatch) {
+                return {
+                    lineIndex: i,
+                    startPos: closingMatch.index!,
+                    endPos: closingMatch.index! + closingMatch[0].length,
+                    content: closingMatch[0].slice(1, -1) // Remove { and }
+                };
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -232,4 +359,11 @@ interface EETagMatch {
     lineSpan: number;
     startPos: number;
     endPos: number;
+}
+
+interface ClosingTagInfo {
+    lineIndex: number;
+    startPos: number;
+    endPos: number;
+    content: string;
 }
