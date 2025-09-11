@@ -46,6 +46,12 @@
           "type": "boolean",
           "default": true,
           "description": "Determines if auto-completion and IntelliSense suggestions will show"
+        },
+        "ee.format.wrapAttributes": {
+          "type": "string",
+          "enum": ["auto", "force", "force-expand-multiline", "preserve"],
+          "default": "auto",
+          "description": "Controls how EE tag attributes are wrapped. 'auto' wraps when tag exceeds 80 characters, 'force' always wraps, 'force-expand-multiline' wraps when multiple attributes exist, 'preserve' keeps original formatting."
         }
       }
     },
