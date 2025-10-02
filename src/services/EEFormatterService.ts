@@ -31,7 +31,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
             const eeTagMatch = this.findEETag(line);
 
             if (eeTagMatch) {
-                const formattedLines = this.formatEETag(
+                const result = this.formatEETag(
                     eeTagMatch,
                     lines,
                     i,
@@ -39,9 +39,10 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                     wrapAttributes
                 );
 
-                if (formattedLines.length > 1) {
+                if (result.formattedLines.length > 1) {
                     // Check if this is a paired tag that spans multiple lines
-                    const closingTagInfo = this.findClosingTag(eeTagMatch.content, lines, i);
+                    const { tagName } = this.parseEETagAttributes(eeTagMatch.content);
+                    const closingTagInfo = this.findClosingTag(tagName, lines, i);
 
                     if (closingTagInfo) {
                         // Replace the entire paired tag section
@@ -54,7 +55,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                                     document.positionAt(document.offsetAt(new vscode.Position(startLine, 0))),
                                     document.positionAt(document.offsetAt(new vscode.Position(endLine + 1, 0)))
                                 ),
-                                formattedLines.join('\n') + '\n'
+                                result.formattedLines.join('\n') + '\n'
                             )
                         );
 
@@ -67,7 +68,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                                     document.positionAt(document.offsetAt(new vscode.Position(i, 0))),
                                     document.positionAt(document.offsetAt(new vscode.Position(i + 1, 0)))
                                 ),
-                                formattedLines.join('\n') + '\n'
+                                result.formattedLines.join('\n') + '\n'
                             )
                         );
 
@@ -90,13 +91,29 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
      * @returns EE tag match or null
      */
     private findEETag(line: string): EETagMatch | null {
-        // Match EE tags: {exp:...} or {variable} or {/exp:...}
-        const eeTagRegex = /\{([^}]+)\}/g;
-        const match = eeTagRegex.exec(line);
+        // Handle nested braces in EE tags
+        let braceCount = 0;
+        let start = -1;
+        let end = -1;
 
-        if (match) {
-            const fullMatch = match[0];
-            const content = match[1];
+        for (let i = 0; i < line.length; i++) {
+            if (line[i] === '{') {
+                if (start === -1) {
+                    start = i;
+                }
+                braceCount++;
+            } else if (line[i] === '}') {
+                braceCount--;
+                if (braceCount === 0 && start !== -1) {
+                    end = i;
+                    break;
+                }
+            }
+        }
+
+        if (start !== -1 && end !== -1) {
+            const fullMatch = line.substring(start, end + 1);
+            const content = line.substring(start + 1, end);
 
             // Check if it's a tag that can have attributes (exp: tags)
             if (content.includes(':') && !content.startsWith('/')) {
@@ -106,8 +123,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                     isClosing: false,
                     isPair: true,
                     lineSpan: 1,
-                    startPos: match.index,
-                    endPos: match.index + fullMatch.length
+                    startPos: start,
+                    endPos: end + 1
                 };
             }
         }
@@ -122,7 +139,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
      * @param startLineIndex Starting line index
      * @param indentChar Character(s) to use for indentation
      * @param wrapAttributes Wrap attributes setting
-     * @returns Array of formatted lines
+     * @returns Object with formatted lines and skip count
      */
     private formatEETag(
         tagMatch: EETagMatch,
@@ -130,53 +147,67 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         startLineIndex: number,
         indentChar: string,
         wrapAttributes: string
-    ): string[] {
+    ): { formattedLines: string[]; skipLines: number } {
 
         const line = lines[startLineIndex];
         const beforeTag = line.substring(0, tagMatch.startPos);
         const afterTag = line.substring(tagMatch.endPos);
 
+        // Calculate proper indentation from surrounding context
+        const contextIndent = this.calculateContextIndentation(lines, startLineIndex, indentChar);
+
         // Extract attributes from the tag content
         const tagContent = tagMatch.content;
-        const attributes = this.parseEETagAttributes(tagContent);
+        const { tagName, attributes } = this.parseEETagAttributes(tagContent);
 
         if (wrapAttributes === 'preserve') {
             // Don't format if preserve is set
-            return [line];
+            return { formattedLines: [line], skipLines: 0 };
         }
 
-        // Determine if we should wrap attributes
-        const shouldWrap = wrapAttributes === 'force' ||
-                          (wrapAttributes === 'force-expand-multiline' && attributes.length > 1) ||
-                          (wrapAttributes === 'auto' && this.shouldWrapAttributes(tagContent));
+        // For exp: tags, always format if they have attributes
+        // For other tags, use the wrap attributes setting
+        const isExpTag = tagName.startsWith('exp:');
+        const shouldWrap = isExpTag ?
+            (attributes.length > 0) : // Always format exp tags with attributes
+            (wrapAttributes === 'force' ||
+             (wrapAttributes === 'force-expand-multiline' && attributes.length > 0) ||
+             (wrapAttributes === 'auto' && this.shouldWrapAttributes(tagContent)));
 
-        if (!shouldWrap || attributes.length <= 1) {
-            return [line];
+        if (!shouldWrap || attributes.length === 0) {
+            return { formattedLines: [line], skipLines: 0 };
         }
 
         // Check if this is a paired tag that spans multiple lines
-        const closingTagInfo = this.findClosingTag(tagContent, lines, startLineIndex);
+        const closingTagInfo = this.findClosingTag(tagName, lines, startLineIndex);
 
         if (closingTagInfo) {
             // Format paired tag with content indentation
-            return this.formatPairedEETag(
+            const formattedLines = this.formatPairedEETag(
                 tagMatch,
                 lines,
                 startLineIndex,
                 closingTagInfo,
                 indentChar,
+                tagName,
                 attributes,
                 beforeTag,
-                afterTag
+                afterTag,
+                contextIndent
             );
+
+            // Skip the lines that were processed
+            return { formattedLines, skipLines: closingTagInfo.lineIndex - startLineIndex };
         } else {
             // Format single-line tag
-            return this.formatSingleLineEETag(
+            const formattedLines = this.formatSingleLineEETag(
+                tagName,
                 attributes,
                 beforeTag,
                 afterTag,
                 indentChar
             );
+            return { formattedLines, skipLines: 0 };
         }
     }
 
@@ -184,6 +215,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
      * Format a single-line EE tag
      */
     private formatSingleLineEETag(
+        tagName: string,
         attributes: string[],
         beforeTag: string,
         afterTag: string,
@@ -191,12 +223,12 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     ): string[] {
         const formattedLines: string[] = [];
 
-        // Opening tag with first attribute
-        formattedLines.push(`${beforeTag}{${attributes[0]}`);
+        // Opening tag with tag name
+        formattedLines.push(`${beforeTag}{${tagName}`);
 
-        // Additional attributes on separate lines
-        for (let i = 1; i < attributes.length; i++) {
-            formattedLines.push(`${beforeTag}${indentChar}${attributes[i]}`);
+        // Attributes on separate lines
+        for (const attribute of attributes) {
+            formattedLines.push(`${beforeTag}${indentChar}${attribute}`);
         }
 
         // Closing brace
@@ -214,38 +246,45 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         startLineIndex: number,
         closingTagInfo: ClosingTagInfo,
         indentChar: string,
+        tagName: string,
         attributes: string[],
         beforeTag: string,
-        afterTag: string
+        afterTag: string,
+        contextIndent: string
     ): string[] {
         const formattedLines: string[] = [];
 
-        // Opening tag with first attribute
-        formattedLines.push(`${beforeTag}{${attributes[0]}`);
+        // Use context-aware indentation for the opening tag
+        const openingIndent = contextIndent;
 
-        // Additional attributes on separate lines
-        for (let i = 1; i < attributes.length; i++) {
-            formattedLines.push(`${beforeTag}${indentChar}${attributes[i]}`);
+        // Opening tag with tag name
+        formattedLines.push(`${openingIndent}{${tagName}`);
+
+        // Attributes on separate lines
+        for (const attribute of attributes) {
+            formattedLines.push(`${openingIndent}${indentChar}${attribute}`);
         }
 
         // Closing brace of opening tag
-        formattedLines.push(`${beforeTag}}${afterTag}`);
+        formattedLines.push(`${openingIndent}}${afterTag}`);
 
-        // Add indented content between tags
+        // Add content between tags, indenting the whole block as one unit
         for (let i = startLineIndex + 1; i < closingTagInfo.lineIndex; i++) {
             const contentLine = lines[i];
             if (contentLine.trim()) {
-                formattedLines.push(`${beforeTag}${indentChar}${contentLine}`);
+                // Remove original indentation and add proper indentation relative to EE tag
+                const trimmedContent = contentLine.trim();
+                formattedLines.push(`${openingIndent}${indentChar}${trimmedContent}`);
             } else {
-                formattedLines.push(contentLine); // Preserve empty lines
+                // Preserve empty lines
+                formattedLines.push(contentLine);
             }
         }
 
         // Add closing tag with proper indentation
         const closingLine = lines[closingTagInfo.lineIndex];
-        const closingBeforeTag = closingLine.substring(0, closingTagInfo.startPos);
         const closingAfterTag = closingLine.substring(closingTagInfo.endPos);
-        formattedLines.push(`${closingBeforeTag}{${closingTagInfo.content}}${closingAfterTag}`);
+        formattedLines.push(`${openingIndent}{${closingTagInfo.content}}${closingAfterTag}`);
 
         return formattedLines;
     }
@@ -254,14 +293,10 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
      * Find the closing tag for a paired EE tag
      */
     private findClosingTag(
-        openingContent: string,
+        tagName: string,
         lines: string[],
         startLineIndex: number
     ): ClosingTagInfo | null {
-        // Extract the tag name (e.g., "exp:channel:entries" from "exp:channel:entries channel=...")
-        const tagName = openingContent.split(' ')[0];
-        const closingTagPattern = `{/${tagName}}`;
-
         // Search for closing tag in subsequent lines
         for (let i = startLineIndex + 1; i < lines.length; i++) {
             const line = lines[i];
@@ -283,22 +318,25 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     /**
      * Parse EE tag attributes
      * @param tagContent The content inside the EE tag braces
-     * @returns Array of attribute strings
+     * @returns Object with tagName and attributes array
      */
-    private parseEETagAttributes(tagContent: string): string[] {
+    private parseEETagAttributes(tagContent: string): { tagName: string; attributes: string[] } {
         const attributes: string[] = [];
 
         // Split by spaces but preserve quoted values
         const parts = this.splitPreservingQuotes(tagContent);
 
-        for (const part of parts) {
-            const trimmed = part.trim();
+        // First part is the tag name, rest are attributes
+        const tagName = parts[0] || '';
+
+        for (let i = 1; i < parts.length; i++) {
+            const trimmed = parts[i].trim();
             if (trimmed) {
                 attributes.push(trimmed);
             }
         }
 
-        return attributes;
+        return { tagName, attributes };
     }
 
     /**
@@ -348,6 +386,113 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     private shouldWrapAttributes(tagContent: string): boolean {
         // Simple heuristic: wrap if tag is longer than 80 characters
         return tagContent.length > 80;
+    }
+
+    /**
+     * Calculate proper indentation based on surrounding context
+     * @param lines All lines in the document
+     * @param currentLineIndex Current line index
+     * @param indentChar Character(s) to use for indentation
+     * @returns Proper indentation string
+     */
+    private calculateContextIndentation(lines: string[], currentLineIndex: number, indentChar: string): string {
+        // Look backwards to find the nearest opening block
+        for (let i = currentLineIndex - 1; i >= 0; i--) {
+            const line = lines[i];
+            const trimmedLine = line.trim();
+
+            // Skip empty lines and comments
+            if (!trimmedLine || trimmedLine.startsWith('<!--')) {
+                continue;
+            }
+
+            // Check for opening EE blocks
+            if (this.isOpeningEEBlock(trimmedLine)) {
+                // Get the indentation of the opening block
+                const blockIndent = line.substring(0, line.length - line.trimStart().length);
+                // Add one level of indentation for content inside the block
+                return blockIndent + indentChar;
+            }
+
+            // Check for HTML opening tags
+            if (this.isOpeningHTMLTag(trimmedLine)) {
+                // Get the indentation of the HTML tag
+                const htmlIndent = line.substring(0, line.length - line.trimStart().length);
+                // Add one level of indentation for content inside the HTML tag
+                return htmlIndent + indentChar;
+            }
+
+            // Check for any non-empty line to determine base indentation
+            if (trimmedLine) {
+                // Get the indentation of this line as the base
+                const baseIndent = line.substring(0, line.length - line.trimStart().length);
+                // Add one level of indentation for the EE tag
+                return baseIndent + indentChar;
+            }
+        }
+
+        // If no opening block found, use no indentation
+        return '';
+    }
+
+    /**
+     * Check if a line contains an opening EE block
+     * @param trimmedLine The trimmed line content
+     * @returns True if it's an opening EE block
+     */
+    private isOpeningEEBlock(trimmedLine: string): boolean {
+        // Check for various EE opening blocks
+        const openingBlocks = [
+            '{if ',
+            '{if:',
+            '{exp:',
+            '{layout:',
+            '{embed:',
+            '{path:',
+            '{route:',
+            '{redirect:'
+        ];
+
+        return openingBlocks.some(block => trimmedLine.startsWith(block));
+    }
+
+    /**
+     * Check if a line contains an opening HTML tag
+     * @param trimmedLine The trimmed line content
+     * @returns True if it's an opening HTML tag
+     */
+    private isOpeningHTMLTag(trimmedLine: string): boolean {
+        // Check for HTML opening tags (not self-closing)
+        const htmlOpeningTags = [
+            '<div',
+            '<section',
+            '<article',
+            '<header',
+            '<footer',
+            '<main',
+            '<aside',
+            '<nav',
+            '<ul',
+            '<ol',
+            '<li',
+            '<p',
+            '<h1',
+            '<h2',
+            '<h3',
+            '<h4',
+            '<h5',
+            '<h6',
+            '<form',
+            '<fieldset',
+            '<table',
+            '<thead',
+            '<tbody',
+            '<tr',
+            '<td',
+            '<th'
+        ];
+
+        return htmlOpeningTags.some(tag => trimmedLine.startsWith(tag) && !trimmedLine.endsWith('/>'));
     }
 }
 
