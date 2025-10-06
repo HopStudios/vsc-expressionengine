@@ -268,13 +268,21 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         // Closing brace of opening tag
         formattedLines.push(`${openingIndent}}${afterTag}`);
 
-        // Add content between tags, indenting the whole block as one unit
+        // Add content between tags, preserving relative indentation structure
         for (let i = startLineIndex + 1; i < closingTagInfo.lineIndex; i++) {
             const contentLine = lines[i];
             if (contentLine.trim()) {
-                // Remove original indentation and add proper indentation relative to EE tag
+                // Find the minimum indentation in the content block to preserve relative structure
+                const minIndent = this.findMinimumIndentation(lines, startLineIndex + 1, closingTagInfo.lineIndex);
+                const originalIndent = contentLine.substring(0, contentLine.length - contentLine.trimStart().length);
+
+                // Calculate the relative indentation from the minimum
+                const relativeIndent = originalIndent.length - minIndent;
+                const baseIndent = openingIndent + indentChar;
+                const finalIndent = baseIndent + ' '.repeat(Math.max(0, relativeIndent));
+
                 const trimmedContent = contentLine.trim();
-                formattedLines.push(`${openingIndent}${indentChar}${trimmedContent}`);
+                formattedLines.push(`${finalIndent}${trimmedContent}`);
             } else {
                 // Preserve empty lines
                 formattedLines.push(contentLine);
@@ -493,6 +501,27 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         ];
 
         return htmlOpeningTags.some(tag => trimmedLine.startsWith(tag) && !trimmedLine.endsWith('/>'));
+    }
+
+    /**
+     * Find the minimum indentation level within a content block
+     * @param lines All lines in the document
+     * @param startLine Start line index (inclusive)
+     * @param endLine End line index (exclusive)
+     * @returns Minimum indentation level in spaces
+     */
+    private findMinimumIndentation(lines: string[], startLine: number, endLine: number): number {
+        let minIndent = Infinity;
+
+        for (let i = startLine; i < endLine; i++) {
+            const line = lines[i];
+            if (line.trim()) {
+                const indent = line.length - line.trimStart().length;
+                minIndent = Math.min(minIndent, indent);
+            }
+        }
+
+        return minIndent === Infinity ? 0 : minIndent;
     }
 }
 
