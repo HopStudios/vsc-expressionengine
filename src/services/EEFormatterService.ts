@@ -193,7 +193,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                 attributes,
                 beforeTag,
                 afterTag,
-                contextIndent
+                contextIndent,
+                wrapAttributes
             );
 
             // Skip the lines that were processed
@@ -250,7 +251,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         attributes: string[],
         beforeTag: string,
         afterTag: string,
-        contextIndent: string
+        contextIndent: string,
+        wrapAttributes: string
     ): string[] {
         const formattedLines: string[] = [];
 
@@ -269,6 +271,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         formattedLines.push(`${openingIndent}}${afterTag}`);
 
         // Add content between tags, preserving relative indentation structure
+        // Also process any nested EE tags within the content
+        const contentLines = [];
         for (let i = startLineIndex + 1; i < closingTagInfo.lineIndex; i++) {
             const contentLine = lines[i];
             if (contentLine.trim()) {
@@ -282,12 +286,16 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                 const finalIndent = baseIndent + ' '.repeat(Math.max(0, relativeIndent));
 
                 const trimmedContent = contentLine.trim();
-                formattedLines.push(`${finalIndent}${trimmedContent}`);
+                contentLines.push(`${finalIndent}${trimmedContent}`);
             } else {
                 // Preserve empty lines
-                formattedLines.push(contentLine);
+                contentLines.push(contentLine);
             }
         }
+
+        // Process any nested EE tags in the content
+        const processedContentLines = this.processNestedEETags(contentLines, indentChar, wrapAttributes);
+        formattedLines.push(...processedContentLines);
 
         // Add closing tag with proper indentation
         const closingLine = lines[closingTagInfo.lineIndex];
@@ -522,6 +530,62 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         }
 
         return minIndent === Infinity ? 0 : minIndent;
+    }
+
+    /**
+     * Process nested EE tags within content lines
+     * @param contentLines Array of content lines
+     * @param indentChar Character(s) to use for indentation
+     * @param wrapAttributes Wrap attributes setting
+     * @returns Processed content lines with formatted EE tags
+     */
+    private processNestedEETags(contentLines: string[], indentChar: string, wrapAttributes: string): string[] {
+        const processedLines: string[] = [];
+        let i = 0;
+
+        while (i < contentLines.length) {
+            const line = contentLines[i];
+            const eeTagMatch = this.findEETag(line);
+
+            if (eeTagMatch) {
+                // Create a mock lines array for the nested processing
+                const mockLines = contentLines.slice(i);
+                const mockStartIndex = 0;
+
+                const result = this.formatEETag(
+                    eeTagMatch,
+                    mockLines,
+                    mockStartIndex,
+                    indentChar,
+                    wrapAttributes
+                );
+
+                if (result.formattedLines.length > 1) {
+                    // Check if this is a paired tag
+                    const { tagName } = this.parseEETagAttributes(eeTagMatch.content);
+                    const closingTagInfo = this.findClosingTag(tagName, mockLines, mockStartIndex);
+
+                    if (closingTagInfo) {
+                        // Add the formatted lines
+                        processedLines.push(...result.formattedLines);
+                        // Skip the lines that were processed
+                        i += closingTagInfo.lineIndex - mockStartIndex + 1;
+                    } else {
+                        // Single-line tag
+                        processedLines.push(...result.formattedLines);
+                        i++;
+                    }
+                } else {
+                    processedLines.push(line);
+                    i++;
+                }
+            } else {
+                processedLines.push(line);
+                i++;
+            }
+        }
+
+        return processedLines;
     }
 }
 
