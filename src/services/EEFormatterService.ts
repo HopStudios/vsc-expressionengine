@@ -272,20 +272,20 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
 
         // Add content between tags, preserving relative indentation structure
         // Also process any nested EE tags within the content
+        // Add content between tags with proper HTML structure parsing
+        // Also process any nested EE tags within the content
         const contentLines = [];
+        const htmlStructure = this.parseHTMLStructure(lines, startLineIndex + 1, closingTagInfo.lineIndex);
+
         for (let i = startLineIndex + 1; i < closingTagInfo.lineIndex; i++) {
             const contentLine = lines[i];
             if (contentLine.trim()) {
-                // Find the minimum indentation in the content block to preserve relative structure
-                const minIndent = this.findMinimumIndentation(lines, startLineIndex + 1, closingTagInfo.lineIndex);
-                const originalIndent = contentLine.substring(0, contentLine.length - contentLine.trimStart().length);
-
-                // Calculate the relative indentation from the minimum
-                const relativeIndent = originalIndent.length - minIndent;
-                const baseIndent = openingIndent + indentChar;
-                const finalIndent = baseIndent + ' '.repeat(Math.max(0, relativeIndent));
-
                 const trimmedContent = contentLine.trim();
+                const indentLevel = htmlStructure.get(i) || 0;
+
+                const baseIndent = openingIndent + indentChar;
+                const finalIndent = baseIndent + indentChar.repeat(indentLevel);
+
                 contentLines.push(`${finalIndent}${trimmedContent}`);
             } else {
                 // Preserve empty lines
@@ -530,6 +530,121 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         }
 
         return minIndent === Infinity ? 0 : minIndent;
+    }
+
+    /**
+     * Calculate HTML indentation level based on tag structure
+     * @param content The HTML content line
+     * @param currentLevel Current indentation level
+     * @returns Object with current indent level and next level for tracking
+     */
+    private calculateHTMLIndentationLevel(content: string, currentLevel: number): { currentLevel: number; nextLevel: number } {
+        // Check if it's a closing tag
+        if (content.startsWith('</')) {
+            // Closing tag uses current level, then decrease for next
+            return { currentLevel, nextLevel: Math.max(0, currentLevel - 1) };
+        }
+        // Check if it's a self-closing tag
+        else if (content.endsWith('/>') || content.match(/<[^>]+\/>/)) {
+            // Self-closing tag uses current level, no change for next
+            return { currentLevel, nextLevel: currentLevel };
+        }
+        // Check if it's an opening tag
+        else if (content.startsWith('<') && !content.startsWith('<!--')) {
+            // Opening tag uses current level, then increase for next
+            return { currentLevel, nextLevel: currentLevel + 1 };
+        }
+        // For other content (text, comments, EE tags), maintain current level
+        else {
+            return { currentLevel, nextLevel: currentLevel };
+        }
+    }
+
+    /**
+     * Parse HTML structure and return indentation levels for each line
+     * @param lines All lines in the document
+     * @param startLine Start line index (inclusive)
+     * @param endLine End line index (exclusive)
+     * @returns Map of line index to indentation level
+     */
+    private parseHTMLStructure(lines: string[], startLine: number, endLine: number): Map<number, number> {
+        const indentMap = new Map<number, number>();
+        const tagStack: Array<{ tagName: string; lineIndex: number; indentLevel: number }> = [];
+        let currentIndentLevel = 0;
+
+        for (let i = startLine; i < endLine; i++) {
+            const line = lines[i];
+            const trimmedLine = line.trim();
+
+            if (!trimmedLine) {
+                continue; // Skip empty lines
+            }
+
+            // Check if it's a closing tag
+            if (trimmedLine.startsWith('</')) {
+                const tagName = this.extractTagName(trimmedLine);
+
+                // Find matching opening tag in stack
+                for (let j = tagStack.length - 1; j >= 0; j--) {
+                    if (tagStack[j].tagName === tagName) {
+                        // Set indentation level for closing tag (same as opening)
+                        indentMap.set(i, tagStack[j].indentLevel);
+
+                        // Reset current indent level to the level of the closing tag
+                        currentIndentLevel = tagStack[j].indentLevel;
+
+                        // Remove from stack
+                        tagStack.splice(j, 1);
+                        break;
+                    }
+                }
+            }
+            // Check if it's a self-closing tag
+            else if (trimmedLine.endsWith('/>') || trimmedLine.match(/<[^>]+\/>/)) {
+                indentMap.set(i, currentIndentLevel);
+            }
+            // Check if it's an opening tag
+            else if (trimmedLine.startsWith('<') && !trimmedLine.startsWith('<!--')) {
+                const tagName = this.extractTagName(trimmedLine);
+
+                // Check if it's a self-contained tag (opening and closing on same line)
+                if (trimmedLine.includes('</' + tagName + '>')) {
+                    // Self-contained tag - use current level, don't increase for next
+                    indentMap.set(i, currentIndentLevel);
+                } else {
+                    // Opening tag - set level and add to stack
+                    indentMap.set(i, currentIndentLevel);
+
+                    tagStack.push({
+                        tagName,
+                        lineIndex: i,
+                        indentLevel: currentIndentLevel
+                    });
+
+                    // Increase indent level for next elements
+                    currentIndentLevel++;
+                }
+            }
+            // For other content (text, comments, EE tags), maintain current level
+            else {
+                indentMap.set(i, currentIndentLevel);
+            }
+        }
+
+        return indentMap;
+    }
+
+    /**
+     * Extract tag name from HTML tag
+     * @param tag The HTML tag string
+     * @returns Tag name
+     */
+    private extractTagName(tag: string): string {
+        // Remove < and > or />
+        const cleanTag = tag.replace(/^<\/?/, '').replace(/\/?>$/, '');
+        // Extract tag name (before any attributes or spaces)
+        const match = cleanTag.match(/^([^\s>]+)/);
+        return match ? match[1] : cleanTag;
     }
 
     /**
