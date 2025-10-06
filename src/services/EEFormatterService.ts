@@ -254,8 +254,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     ): string[] {
         const formattedLines: string[] = [];
 
-        // Use context-aware indentation for the opening tag
-        const openingIndent = contextIndent;
+        // Use the original line's indentation for the opening tag
+        const openingIndent = beforeTag;
 
         // Opening tag with tag name
         formattedLines.push(`${openingIndent}{${tagName}`);
@@ -426,8 +426,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
             if (trimmedLine) {
                 // Get the indentation of this line as the base
                 const baseIndent = line.substring(0, line.length - line.trimStart().length);
-                // Add one level of indentation for the EE tag
-                return baseIndent + indentChar;
+                // Use the same indentation level as the surrounding content
+                return baseIndent;
             }
         }
 
