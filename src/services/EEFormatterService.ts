@@ -166,13 +166,17 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         }
 
         // For exp: tags, always format if they have attributes
+        // For if tags, never format (keep as single line)
         // For other tags, use the wrap attributes setting
         const isExpTag = tagName.startsWith('exp:');
-        const shouldWrap = isExpTag ?
-            (attributes.length > 0) : // Always format exp tags with attributes
-            (wrapAttributes === 'force' ||
-             (wrapAttributes === 'force-expand-multiline' && attributes.length > 0) ||
-             (wrapAttributes === 'auto' && this.shouldWrapAttributes(tagContent)));
+        const isIfTag = tagName === 'if' || tagName.startsWith('if:');
+        const shouldWrap = isIfTag ?
+            false : // Never format if tags
+            (isExpTag ?
+                (attributes.length > 0) : // Always format exp tags with attributes
+                (wrapAttributes === 'force' ||
+                 (wrapAttributes === 'force-expand-multiline' && attributes.length > 0) ||
+                 (wrapAttributes === 'auto' && this.shouldWrapAttributes(tagContent))));
 
         if (!shouldWrap || attributes.length === 0) {
             return { formattedLines: [line], skipLines: 0 };
@@ -339,8 +343,8 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     private parseEETagAttributes(tagContent: string): { tagName: string; attributes: string[] } {
         const attributes: string[] = [];
 
-        // Split by spaces but preserve quoted values
-        const parts = this.splitPreservingQuotes(tagContent);
+        // Split by spaces but preserve quoted values and attribute assignments
+        const parts = this.splitPreservingQuotesAndAssignments(tagContent);
 
         // First part is the tag name, rest are attributes
         const tagName = parts[0] || '';
@@ -356,15 +360,16 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     }
 
     /**
-     * Split string preserving quoted values
+     * Split string preserving quoted values and attribute assignments
      * @param str String to split
      * @returns Array of parts
      */
-    private splitPreservingQuotes(str: string): string[] {
+    private splitPreservingQuotesAndAssignments(str: string): string[] {
         const parts: string[] = [];
         let current = '';
         let inQuotes = false;
         let quoteChar = '';
+        let inAssignment = false;
 
         for (let i = 0; i < str.length; i++) {
             const char = str[i];
@@ -377,10 +382,31 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                 inQuotes = false;
                 quoteChar = '';
                 current += char;
+                // If we were in an assignment and just closed quotes, we're done
+                if (inAssignment) {
+                    inAssignment = false;
+                }
+            } else if (!inQuotes && char === '=') {
+                // This is an assignment operator, keep it with current part
+                current += char;
+                inAssignment = true;
             } else if (!inQuotes && char === ' ') {
-                if (current.trim()) {
-                    parts.push(current.trim());
-                    current = '';
+                if (inAssignment) {
+                    // We're in an assignment, keep the space
+                    current += char;
+                } else {
+                    // Check if the next non-space character is =
+                    const remaining = str.substring(i + 1).trim();
+                    if (remaining.startsWith('=')) {
+                        // This space is before an assignment, keep it
+                        current += char;
+                    } else {
+                        // Regular space separator
+                        if (current.trim()) {
+                            parts.push(current.trim());
+                            current = '';
+                        }
+                    }
                 }
             } else {
                 current += char;
