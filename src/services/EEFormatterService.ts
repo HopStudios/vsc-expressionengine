@@ -1,13 +1,58 @@
 import * as vscode from 'vscode';
 
+/**
+ * Interface for EE tag match results
+ */
+interface EETagMatch {
+    fullMatch: string;
+    content: string;
+    isClosing: boolean;
+    isPair: boolean;
+    lineSpan: number;
+    startPos: number;
+    endPos: number;
+}
+
+/**
+ * Interface for closing tag information
+ */
+interface ClosingTagInfo {
+    lineIndex: number;
+    startPos: number;
+    endPos: number;
+    content: string;
+}
+
+/**
+ * Interface for formatting result
+ */
+interface FormatResult {
+    formattedLines: string[];
+    skipLines: number;
+}
+
+/**
+ * ExpressionEngine Code Formatter Service
+ *
+ * Provides formatting capabilities for ExpressionEngine tags within HTML documents.
+ * Handles attribute wrapping, indentation, and nested tag structures.
+ *
+ * Key Features:
+ * - Brace counting algorithm for accurate EE tag detection
+ * - Assignment state tracking for proper attribute parsing
+ * - HTML structure parsing for correct indentation
+ * - Context-aware indentation calculation
+ * - Support for nested EE tags and complex HTML structures
+ */
 export default class EEFormatterService implements vscode.DocumentFormattingEditProvider {
 
     /**
-     * Format EE tags in the document
-     * @param document The document to format
-     * @param options Formatting options
-     * @param token Cancellation token
-     * @returns Array of text edits
+     * Provides document formatting edits for ExpressionEngine tags
+     *
+     * @param document - The document to format
+     * @param options - VS Code formatting options (indentation, etc.)
+     * @param token - Cancellation token for long-running operations
+     * @returns Promise resolving to array of text edits, or undefined if no changes needed
      */
     public provideDocumentFormattingEdits(
         document: vscode.TextDocument,
@@ -22,8 +67,9 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         // Get EE formatting configuration
         const config = vscode.workspace.getConfiguration('ee.format');
         const wrapAttributes = config.get<string>('wrapAttributes', 'auto');
-        const indentSize = options.insertSpaces ? options.tabSize : 1;
-        const indentChar = options.insertSpaces ? ' '.repeat(indentSize) : '\t';
+
+        // Use consistent 4-space indentation as requested
+        const indentChar = '    '; // 4 spaces
 
         let i = 0;
         while (i < lines.length) {
@@ -86,9 +132,10 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     }
 
     /**
-     * Find EE tag in a line
-     * @param line The line to search
-     * @returns EE tag match or null
+     * Finds ExpressionEngine tags in a line using brace counting
+     *
+     * @param line - The line to search for EE tags
+     * @returns EETagMatch object if found, null otherwise
      */
     private findEETag(line: string): EETagMatch | null {
         // Handle nested braces in EE tags
@@ -133,13 +180,14 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     }
 
     /**
-     * Format an EE tag with proper attribute wrapping
-     * @param tagMatch The EE tag match
-     * @param lines All lines in the document
-     * @param startLineIndex Starting line index
-     * @param indentChar Character(s) to use for indentation
-     * @param wrapAttributes Wrap attributes setting
-     * @returns Object with formatted lines and skip count
+     * Formats an ExpressionEngine tag based on its type and attributes
+     *
+     * @param eeTagMatch - The matched EE tag information
+     * @param lines - All document lines for context
+     * @param currentLineIndex - Current line being processed
+     * @param indentChar - Character(s) used for indentation
+     * @param wrapAttributes - Configuration for attribute wrapping
+     * @returns FormatResult with formatted lines and skip count
      */
     private formatEETag(
         tagMatch: EETagMatch,
@@ -175,7 +223,7 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
             (isExpTag ?
                 (attributes.length > 0) : // Always format exp tags with attributes
                 (wrapAttributes === 'force' ||
-                 (wrapAttributes === 'force-expand-multiline' && attributes.length > 0) ||
+                          (wrapAttributes === 'force-expand-multiline' && attributes.length > 0) ||
                  (wrapAttributes === 'auto' && this.shouldWrapAttributes(tagContent))));
 
         if (!shouldWrap || attributes.length === 0) {
@@ -336,9 +384,10 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     }
 
     /**
-     * Parse EE tag attributes
-     * @param tagContent The content inside the EE tag braces
-     * @returns Object with tagName and attributes array
+     * Parses EE tag attributes while preserving quoted values and assignments
+     *
+     * @param tagContent - The content inside the EE tag braces
+     * @returns Object containing tag name and array of attributes
      */
     private parseEETagAttributes(tagContent: string): { tagName: string; attributes: string[] } {
         const attributes: string[] = [];
@@ -402,9 +451,9 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                         current += char;
                     } else {
                         // Regular space separator
-                        if (current.trim()) {
-                            parts.push(current.trim());
-                            current = '';
+                if (current.trim()) {
+                    parts.push(current.trim());
+                    current = '';
                         }
                     }
                 }
@@ -537,54 +586,6 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         return htmlOpeningTags.some(tag => trimmedLine.startsWith(tag) && !trimmedLine.endsWith('/>'));
     }
 
-    /**
-     * Find the minimum indentation level within a content block
-     * @param lines All lines in the document
-     * @param startLine Start line index (inclusive)
-     * @param endLine End line index (exclusive)
-     * @returns Minimum indentation level in spaces
-     */
-    private findMinimumIndentation(lines: string[], startLine: number, endLine: number): number {
-        let minIndent = Infinity;
-
-        for (let i = startLine; i < endLine; i++) {
-            const line = lines[i];
-            if (line.trim()) {
-                const indent = line.length - line.trimStart().length;
-                minIndent = Math.min(minIndent, indent);
-            }
-        }
-
-        return minIndent === Infinity ? 0 : minIndent;
-    }
-
-    /**
-     * Calculate HTML indentation level based on tag structure
-     * @param content The HTML content line
-     * @param currentLevel Current indentation level
-     * @returns Object with current indent level and next level for tracking
-     */
-    private calculateHTMLIndentationLevel(content: string, currentLevel: number): { currentLevel: number; nextLevel: number } {
-        // Check if it's a closing tag
-        if (content.startsWith('</')) {
-            // Closing tag uses current level, then decrease for next
-            return { currentLevel, nextLevel: Math.max(0, currentLevel - 1) };
-        }
-        // Check if it's a self-closing tag
-        else if (content.endsWith('/>') || content.match(/<[^>]+\/>/)) {
-            // Self-closing tag uses current level, no change for next
-            return { currentLevel, nextLevel: currentLevel };
-        }
-        // Check if it's an opening tag
-        else if (content.startsWith('<') && !content.startsWith('<!--')) {
-            // Opening tag uses current level, then increase for next
-            return { currentLevel, nextLevel: currentLevel + 1 };
-        }
-        // For other content (text, comments, EE tags), maintain current level
-        else {
-            return { currentLevel, nextLevel: currentLevel };
-        }
-    }
 
     /**
      * Parse HTML structure and return indentation levels for each line
@@ -730,19 +731,3 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
     }
 }
 
-interface EETagMatch {
-    fullMatch: string;
-    content: string;
-    isClosing: boolean;
-    isPair: boolean;
-    lineSpan: number;
-    startPos: number;
-    endPos: number;
-}
-
-interface ClosingTagInfo {
-    lineIndex: number;
-    startPos: number;
-    endPos: number;
-    content: string;
-}
