@@ -68,11 +68,16 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         const config = vscode.workspace.getConfiguration('ee.format');
         const wrapAttributes = config.get<string>('wrapAttributes', 'auto');
 
-        // Use consistent 4-space indentation as requested
-        const indentChar = '    '; // 4 spaces
+        // Attempt to use VS Code formatting options for indentation
+        const indentChar = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
 
         let i = 0;
         while (i < lines.length) {
+            // Check for cancellation
+            if (token.isCancellationRequested) {
+                return [];
+            }
+
             const line = lines[i];
             const eeTagMatch = this.findEETag(line);
 
@@ -236,7 +241,6 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         if (closingTagInfo) {
             // Format paired tag with content indentation
             const formattedLines = this.formatPairedEETag(
-                tagMatch,
                 lines,
                 startLineIndex,
                 closingTagInfo,
@@ -245,7 +249,6 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
                 attributes,
                 beforeTag,
                 afterTag,
-                contextIndent,
                 wrapAttributes
             );
 
@@ -294,7 +297,6 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
      * Format a paired EE tag with content indentation
      */
     private formatPairedEETag(
-        tagMatch: EETagMatch,
         lines: string[],
         startLineIndex: number,
         closingTagInfo: ClosingTagInfo,
@@ -303,7 +305,6 @@ export default class EEFormatterService implements vscode.DocumentFormattingEdit
         attributes: string[],
         beforeTag: string,
         afterTag: string,
-        contextIndent: string,
         wrapAttributes: string
     ): string[] {
         const formattedLines: string[] = [];
