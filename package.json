@@ -2,9 +2,9 @@
   "name": "vsc-expressionengine",
   "displayName": "ExpressionEngine",
   "description": "The ultimate ExpressionEngine CMS extension for Visual Studio Code with scaffolding commands to generate add-ons and template files, syntax highlighting, snippets and IntelliSense.",
-  "publisher": "mindpixel-labs",
+  "publisher": "hopstudios",
   "author": {
-    "name": "Anthony Pinskey"
+    "name": "Hop Studios"
   },
   "version": "3.1.0",
   "license": "MIT",
@@ -28,10 +28,10 @@
   "main": "./dist/extension.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mindpixel-labs/vsc-expressionengine.git"
+    "url": "https://github.com/HopStudios/vsc-expressionengine.git"
   },
   "bugs": {
-    "url": "https://github.com/mindpixel-labs/vsc-expressionengine/issues"
+    "url": "https://github.com/hopstudios/vsc-expressionengine/issues"
   },
   "contributes": {
     "configuration": {

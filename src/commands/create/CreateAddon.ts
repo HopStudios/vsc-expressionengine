@@ -74,7 +74,7 @@ export default class CreateAddon {
     addonDir = WorkspaceService.getUserDirectory(`addons/${addonName.toLowerCase()}`);
 
     // Get the extension object
-    const EXTENSION = vscode.extensions.getExtension('mindpixel-labs.vsc-expressionengine');
+    const EXTENSION = vscode.extensions.getExtension('hopstudios.vsc-expressionengine');
 
     if(EXTENSION !== undefined) {
       templateToCopy = path.join(EXTENSION.extensionPath, `templates/${addonType.toLowerCase()}`);
